@@ -26,7 +26,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build cmake unzip curl python3
 
-      - name: Setup Android SDK, NDK and Dependencies
+            - name: Setup Android SDK, NDK and Dependencies
         run: |
           PRIV="$HOME/origin-build"
           mkdir -p "$PRIV/src" "$PRIV/mac" "$PRIV/android/gradle-8.11.1/bin"
@@ -37,11 +37,11 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
           ln -sfn linux-x86_64 "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64"
 
-          # SDL2, mbedTLS, curl (URLs diretas corrigidas)
-          curl -fL -A "Mozilla/5.0" -o /tmp/sdl2.tar.gz "https://github.com"
+          # SDL2, mbedTLS, curl
+          curl -fL -o /tmp/sdl2.tar.gz "https://github.com"
           tar -xzf /tmp/sdl2.tar.gz -C "$PRIV/mac"
-          curl -fL -A "Mozilla/5.0" -o "$PRIV/src/mbedtls-3.6.2.tar.bz2" "https://github.com"
-          curl -fL -A "Mozilla/5.0" -o "$PRIV/src/curl-8.11.1.tar.xz" "https://curl.se"
+          curl -fL -o "$PRIV/src/mbedtls-3.6.2.tar.bz2" "https://github.com"
+          curl -fL -o "$PRIV/src/curl-8.11.1.tar.xz" "https://curl.se"
 
       - name: Build Native Dependencies & Torrent Engine
         run: |
