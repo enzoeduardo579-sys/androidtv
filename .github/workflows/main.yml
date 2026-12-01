@@ -16,6 +16,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -24,27 +29,19 @@ jobs:
       - name: Setup Android SDK, NDK and Dependencies
         run: |
           PRIV="$HOME/origin-build"
-          mkdir -p "$PRIV/src" "$PRIV/mac" "$PRIV/android/sdk"
+          mkdir -p "$PRIV/src" "$PRIV/mac" "$PRIV/android/gradle-8.11.1/bin"
+          ln -sfn "$ANDROID_HOME" "$PRIV/android/sdk"
+          ln -sfn "$(which gradle)" "$PRIV/android/gradle-8.11.1/bin/gradle"
 
-          # Gradle 8.11.1
-          curl -fsSL -o /tmp/gradle.zip https://gradle.org
-          unzip -q /tmp/gradle.zip -d "$PRIV/android"
-
-          # Android Command Line Tools + NDK 27.2.12479018
-          curl -fsSL -o /tmp/cmdline.zip https://google.com
-          mkdir -p "$PRIV/android/sdk/cmdline-tools"
-          unzip -q /tmp/cmdline.zip -d "$PRIV/android/sdk/cmdline-tools"
-          mv "$PRIV/android/sdk/cmdline-tools/cmdline-tools" "$PRIV/android/sdk/cmdline-tools/latest"
-          yes | "$PRIV/android/sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$PRIV/android/sdk" "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0" >/dev/null
-
-          # Link Linux NDK toolchain to darwin-x86_64 expected by build scripts
-          ln -sfn linux-x86_64 "$PRIV/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64"
+          # Install NDK 27.2.12479018 via preinstalled sdkmanager
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+          ln -sfn linux-x86_64 "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/darwin-x86_64"
 
           # SDL2, mbedTLS, curl
-          curl -fsSL -o /tmp/sdl2.tar.gz https://github.com
+          curl -fL -A "Mozilla/5.0" -o /tmp/sdl2.tar.gz https://github.com
           tar -xzf /tmp/sdl2.tar.gz -C "$PRIV/mac"
-          curl -fsSL -o "$PRIV/src/mbedtls-3.6.2.tar.bz2" https://github.com
-          curl -fsSL -o "$PRIV/src/curl-8.11.1.tar.xz" https://curl.se
+          curl -fL -A "Mozilla/5.0" -o "$PRIV/src/mbedtls-3.6.2.tar.bz2" https://github.com
+          curl -fL -A "Mozilla/5.0" -o "$PRIV/src/curl-8.11.1.tar.xz" https://curl.se
 
       - name: Build Native Dependencies & Torrent Engine
         run: |
@@ -57,7 +54,6 @@ jobs:
         env:
           SB_PREVIEW_LIB: "0"
         run: |
-          # Patch apk.sh JDK lookup for Linux
           sed -i 's|for c in \\|for c in "$JAVA_HOME" \\|' tools/androidtv/apk.sh
           bash tools/build.sh atv-arm64
           bash tools/build.sh atv-armv7
