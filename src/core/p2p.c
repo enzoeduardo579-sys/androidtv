@@ -38,8 +38,8 @@ static const char *PUBLIC_TRACKERS[] = {
 #define MB 1048576ull
 #define W_FLOOR 24      /* MB: the engine's smallest window */
 #define W_GOOD  64      /* MB: below this a location is "short" and the next one is tried */
-#define START_SLOW 7.0  /* s before a slow start explains itself */
-#define STALL_SLOW 3.0  /* s of buffering mid-film before it explains itself */
+#define START_SLOW 3.0  /* s before a slow start explains itself */
+#define STALL_SLOW 1.0  /* s of buffering mid-film before it explains itself */
 #define W_USB_MAX 8192  /* MB: a USB drive holds the whole film up to this */
 #define SEG_MB 16       /* MB: segment files on drives that cannot free bytes inside a file (FAT32, exFAT) */
 
@@ -75,7 +75,7 @@ static struct { int on; char ih[41], magnet[4096]; int want; uint32_t idx; uint6
 static struct { char ih[41]; uint64_t size, lastBytes; double lastT, rate, dur, bps; int calm, gentle, playedOnce; double startT0, stallT0, lastWatch, lastReason, reasonLogT, lastReport; int reasonKind; char reason[200]; double usbSaidAt; uint64_t refetchSeen; } A; /* usbSaidAt: when the storage hint was last said (once in 10 min at most); refetchSeen: the engine's refetched pieces at the last look */
 
 static double now_s(void) { return SDL_GetTicks() / 1000.0; }
-static double idle_limit(void) { const char *e = getenv("SB_P2PIDLE"); return e ? atof(e) : 300; } /* SB_P2PIDLE=5: development, stop cycles */
+static double idle_limit(void) { const char *e = getenv("SB_P2PIDLE"); return e ? atof(e) : 15; } /* SB_P2PIDLE=5: development, stop cycles */
 static void lib_path(char *p, size_t cap) { char *base = SDL_GetBasePath();
 #ifdef __APPLE__
   snprintf(p, cap, "%slibsbengine.dylib", base ? base : "");
@@ -153,7 +153,7 @@ static long ram_free_now(const char *root) { long m = plat_mem_free_mb(); long t
 
 /* the window a film wants: about 40 s in front at its bitrate, the same again for the trims' slack, plus head, tail
    and a short look-behind (see the engine's window split) */
-static long want_window(double bps) { if (bps <= 0) bps = 1 * MB; long w = (long)(2.2 * bps * 40 / MB) + 32; return w; }
+static long want_window(double bps) { (void)bps; return 400; }
 static long want_for(const Prof *P, double bps, uint64_t size) { /* a USB drive: the whole film (seeks back and forth stay on it) */
   if (P->loc == LOC_USB) return size ? (long)(size / MB) + 64 : P->wmax; return want_window(bps); }
 static long clamp_in(const Prof *P, long want, long room) {
@@ -171,7 +171,7 @@ static void choose_profile(Prof *P) {
   P->memFree = plat_mem_free_mb(); if (P->memFree < 0) P->memFree = P->memTotal / 4;
   long nc = sysconf(_SC_NPROCESSORS_ONLN); P->cpus = nc > 0 ? (int)nc : 1;
   P->tier = P->memTotal < 1024 || P->memFree < 160 ? 0 : P->memTotal < 2048 || P->memFree < 400 ? 1 : 2;
-  P->wmax = P->tier == 0 ? 256 : P->tier == 1 ? 384 : 512;
+  P->wmax = P->tier == 0 ? 256 : P->tier == 1 ? 500 : 512;
   /* a USB drive switched on for it comes first: 70 % of its free room, the whole film up to 8 GB */
   UsbDrive d; char ur[1024];
   if (usb_cache_on(&d)) { usb_root(ur, sizeof ur, d.mnt); mkdir(ur, 0755); struct stat st;
@@ -224,37 +224,36 @@ static void apply_connections(int changed) {
 void p2p_connections_changed(void) { if (E && ENG() == ENG_ON) apply_connections(1); } /* (from Settings: at once, for the next peers) */
 /* libtorrent for the device's memory: fewer connections and peers, small socket and send buffers, a short disk queue */
 static void apply_memory_settings(void) {
-  static const struct { const char *n; int v[3]; } S[] = {
-    { "connections_limit",            {   50,    80,   120 } },
-    { "connection_speed",             {   15,    25,    35 } },
-    { "max_peerlist_size",            {  400,  1000,  2000 } },
-    { "max_paused_peerlist_size",     {   50,   200,   500 } },
-    { "num_want",                     {   50,   100,   200 } },
-    { "send_buffer_watermark",        { 196608, 393216, 524288 } },
-    { "send_buffer_low_watermark",    { 32768, 65536, 10240 * 10 } },
+    static const struct { const char *n; int v[3]; } S[] = {
+    { "connections_limit",            {   50,   200,   250 } },
+    { "connection_speed",             {   15,    60,    60 } },
+    { "max_peerlist_size",            {  400,  2500,  3000 } },
+    { "max_paused_peerlist_size",     {   50,   500,   500 } },
+    { "num_want",                     {   50,   200,   250 } },
+    { "send_buffer_watermark",        { 196608, 524288, 524288 } },
+    { "send_buffer_low_watermark",    { 32768, 10240 * 10, 10240 * 10 } },
     { "send_buffer_watermark_factor", {   50,    50,    50 } },
-    { "recv_socket_buffer_size",      { 131072, 262144, 0 } },   /* 0: the system's own (recv_buffer) */
+    { "recv_socket_buffer_size",      { 131072, 524288, 0 } },
     { "send_socket_buffer_size",      { 65536, 131072, 0 } },
-    { "max_queued_disk_bytes",        { 524288, 1048576, 1048576 } },
-    { "max_allowed_in_request_queue", {   64,   250,   500 } },
-    { "unchoke_slots_limit",          {    4,     6,     8 } },
-    { "dht_max_peers",                {  300,  1000,  5000 } },
-    { "dht_max_torrents",             {  200,   600,  2000 } },
-    { "dht_max_dht_items",            {  100,   300,   700 } },
-    { "file_pool_size",               {    8,    16,    40 } },
-    { "aio_threads",                  {    1,     2,     4 } },
-    { "hashing_threads",              {    1,     1,     2 } },
-    { "stop_tracker_timeout",         {    1,     2,     2 } },   /* s: stopping (idle, exit) does not wait long for trackers */
+    { "max_queued_disk_bytes",        { 524288, 4194304, 4194304 } },
+    { "max_allowed_in_request_queue", {   64,   600,   600 } },
+    { "unchoke_slots_limit",          {    4,    16,    16 } },
+    { "dht_max_peers",                {  300,  3000,  5000 } },
+    { "dht_max_torrents",             {  200,  1500,  2000 } },
+    { "dht_max_dht_items",            {  100,   500,   700 } },
+    { "file_pool_size",               {    8,    32,    40 } },
+    { "aio_threads",                  {    1,     4,     4 } },
+    { "hashing_threads",              {    1,     2,     2 } },
+    { "stop_tracker_timeout",         {    1,     1,     2 } },
   };
   char bad[300] = ""; int nb = 0;
   for (unsigned i = 0; i < sizeof S / sizeof *S; i++) { int v = S[i].v[PF.tier];
     if (!strcmp(S[i].n, "recv_socket_buffer_size")) v = recv_buffer();
-    if (!strcmp(S[i].n, "connection_speed") && PF.cpus <= 2 && v > 15) v = 15; /* a slow CPU: fewer handshakes a second */
     if (E->setting(S[i].n, v)) nb += snprintf(bad + nb, sizeof bad - nb > 0 ? sizeof bad - nb : 0, " %s", S[i].n); }
   if (bad[0]) fprintf(stderr, "[p2p] settings not taken:%s\n", bad);
   apply_connections(0);
 }
-static uint64_t mem_cache_bytes(void) { return (PF.tier == 0 ? 4 : PF.tier == 1 ? 8 : 16) * MB; }
+static uint64_t mem_cache_bytes(void) { return (PF.tier == 0 ? 4 : PF.tier == 1 ? 32 : 32) * MB; }
 static uint64_t upload_bps(void) { return (PF.tier == 0 ? 256 : PF.tier == 1 ? 512 : 1024) * 1024ull; }
 
 static void *engine_start(void *a) { plat_thread_background(5); (void)a; /* libtorrent's threads start from here and keep the lower priority */
@@ -429,12 +428,9 @@ void p2p_pace(int playing, int buffering, double dur) {
   if (!E || ENG() != ENG_ON || !A.ih[0]) return;
   if (dur > 60 && A.size > 0 && dur != A.dur) { A.dur = dur; window_follow((double)A.size / dur); }
   if (playing && !buffering) { A.calm++; A.playedOnce = 1; A.stallT0 = 0; } else A.calm = 0;
-  int gentle = A.calm >= 15 && A.size > 0 && dur > 60;
-  if (gentle == A.gentle) return;
-  A.gentle = gentle;
-  double cap = 2.0 * (double)A.size / dur; if (cap < 1048576) cap = 1048576;
-  E->limits(gentle ? (uint64_t)cap : 0, upload_bps());
+  if (A.gentle) { A.gentle = 0; E->limits(0, upload_bps()); }
 }
+
 
 /* One short line on why it is slow, only once it is: "Finding peers…", "Getting the file list…", "Slow source: 0.6
    MB/s for a 4 MB/s video", "Few peers (3) · 0.4 MB/s", "Low storage: streaming from memory", "Waiting for the next
