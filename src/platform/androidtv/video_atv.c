@@ -42,6 +42,7 @@ void video_load_timed(const char *base, double durSec) {
   timed.on = 1; timed.off = 0; timed.dur = durSec; snprintf(timed.base, sizeof timed.base, "%s", base);
   snprintf(url, sizeof url, "%s?t=0", base); load_now(url, 0); }
 void video_unload(void) { timed.on = 0; url[0] = 0; vcall("unload"); memset(&V, 0, sizeof V); }
+void video_release_memory(void) { timed.on = 0; url[0] = 0; vcall("releaseForHome"); memset(&V, 0, sizeof V); }
 void video_play(void) { vcall("play"); }
 void video_pause(void) { vcall("pause"); }
 void video_seek(double sec) {

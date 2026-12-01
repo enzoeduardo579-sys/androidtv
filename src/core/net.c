@@ -190,6 +190,11 @@ static CURL *thread_handle(int *keep) {
 #endif
   f_easy_setopt(c, CURLOPT_TCP_KEEPALIVE, 1L); f_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 300L); f_easy_setopt(c, CURLOPT_MAXCONNECTS, 6L); if (shareH) f_easy_setopt(c, CURLOPT_SHARE, shareH); return c; }
 static void thread_handle_done(CURL *c, int keep) { if (!keep) { f_easy_cleanup(c); return; } f_easy_setopt(c, CURLOPT_HTTPHEADER, (struct curl_slist *)NULL); f_easy_setopt(c, CURLOPT_RESOLVE, (struct curl_slist *)NULL); f_easy_setopt(c, CURLOPT_POSTFIELDS, (char *)NULL); } /* (the lists and the body it pointed at go with the request) */
+static int retryable_get(const Req *r, CURLcode rc) {
+  if (r->post || r->method || r->cancelled) return 0;
+  return rc == CURLE_COULDNT_RESOLVE_HOST || rc == CURLE_COULDNT_CONNECT || rc == CURLE_SEND_ERROR
+    || rc == CURLE_RECV_ERROR || rc == CURLE_GOT_NOTHING || rc == CURLE_SSL_CONNECT_ERROR;
+}
 static void perform(Req *r) {
   int keep; CURL *c = thread_handle(&keep); if (!c) { r->status = 0; return; }
   struct curl_slist *hs = NULL;
@@ -205,8 +210,16 @@ static void perform(Req *r) {
     f_easy_setopt(c, CURLOPT_POSTFIELDS, r->post); f_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)(r->postLen ? r->postLen : strlen(r->post))); }
   if (r->method) f_easy_setopt(c, CURLOPT_CUSTOMREQUEST, r->method);
   if (hs) f_easy_setopt(c, CURLOPT_HTTPHEADER, hs);
-  CURLcode rc = f_easy_perform(c);
-  long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+  CURLcode rc; long code = 0;
+  for (int attempt = 0; ; attempt++) {
+    if (attempt) {
+      free(r->body); r->body = NULL; r->len = r->cap = 0; r->status = 0; r->total = 0;
+      f_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
+    }
+    rc = f_easy_perform(c); f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+    if (attempt || !retryable_get(r, rc)) break;
+    fprintf(stderr, "[net] GET transport error; reconnecting once\n");
+  }
   r->status = rc == CURLE_OK ? (int)code : 0; log_fail(rc, r->url);
   if (r->size) { char t[32]; int k = snprintf(t, sizeof t, "%.0f", r->total > 0 ? r->total : 0); free(r->body); r->body = (unsigned char *)strdup(t); r->len = (size_t)k; r->status = (int)code; } /* the server's answer even without a size (a 404 says why a film will not play); 0 = no answer */
   thread_handle_done(c, keep); if (hs) f_slist_free_all(hs); if (pin) f_slist_free_all(pin);

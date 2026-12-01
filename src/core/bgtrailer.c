@@ -62,13 +62,17 @@ static void try_start(const BgtView *v) {
   if (v->shedding) return;   /* the TV is struggling: no trailer for now */
   if (v->spotlight) return;  /* the spotlight moves on by itself */
   if (st != S_OFF || v->blocked || !v->focused || !v->focused->id[0] || !v->focused->type[0]) return;
-  if (!strcmp(store_get("bgTrailer", "true"), "false") || getenv("SB_NOBTR")) return; /* (SB_NOBTR: development, measuring without it) */
+  if (!strcmp(store_get("bgTrailer", "false"), "false") || getenv("SB_NOBTR")) return; /* (SB_NOBTR: development, measuring without it) */
   snprintf(tid, sizeof tid, "%s", v->focused->id); snprintf(ttype, sizeof ttype, "%s", v->focused->type);
   st = S_META; sb_meta(ttype, tid, on_meta, (void *)(uintptr_t)++gen);
 }
 void bgt_tick(const BgtView *v) {
   double t = now_s();
   if (st == S_GONE && t >= hiddenAt && (v->idle >= 0.7f || t - hiddenAt >= 4)) { st = S_OFF; if (H.unload) H.unload(H.ud); }
+  if (!strcmp(store_get("bgTrailer", "false"), "false")) {
+    if (idleOn || (st != S_OFF && st != S_GONE)) { idleOn = 0; stop_soft(); }
+    return;
+  }
   if (t - lastCheck < 1) return;
   lastCheck = t;
   if (st == S_LOAD && t - loadAt > 12) step_down("not started after 12 s"); /* (a sharp one the link can't bring in time) */

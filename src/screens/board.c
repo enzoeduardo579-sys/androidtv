@@ -403,7 +403,7 @@ static void hero_apply(Board *b) {
 }
 /* the neighbours' details and logos while the remote rests: the hero then shows them at once, in one fade */
 static void hero_ahead(Board *b) {
-  if (b->aheadDone || app_idle() < 0.3f || b->rowIdx >= b->n) return; b->aheadDone = 1;
+  if (b->aheadDone || app_idle() < 1.0f || b->rowIdx >= b->n) return; b->aheadDone = 1;
   char bu[512];
   if (spotOn(b)) { if (b->nfeat > 1) { const Item *nx = &b->feat[(b->featIdx + 1) % b->nfeat]; if (sb_bg_mid(nx, bu, sizeof bu)[0]) img_prefetch(bu, 1280, 720); } return; } /* the spotlight's next title, before it turns */
   Row *r = &b->rows[b->rowIdx];

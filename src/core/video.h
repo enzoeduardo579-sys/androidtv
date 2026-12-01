@@ -14,6 +14,7 @@ void   video_set_live(int on);               /* the source is a live broadcast: 
    times count from that moment, the length is durSec */
 void   video_load_timed(const char *base, double durSec);
 void   video_unload(void);                   /* releases the decoder now */
+void   video_release_memory(void);           /* releases reusable platform player resources after leaving playback */
 void   video_play(void);
 void   video_pause(void);
 void   video_seek(double sec);

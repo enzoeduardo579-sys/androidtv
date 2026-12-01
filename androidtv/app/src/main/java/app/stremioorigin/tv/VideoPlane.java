@@ -111,6 +111,7 @@ public final class VideoPlane {
                 int tierMb = memMb > 0 && memMb < 1300 ? 64 : memMb < 2600 ? 256 : memMb < 4600 ? 384 : 512;
         int reserveMb = 120;
         int bufMb = freeMb < 0 ? (memMb > 0 && memMb < 1300 ? 32 : memMb < 2600 ? 128 : 256) : (int) Math.max(96, Math.min(tierMb, freeMb - reserveMb));
+        if (memMb >= 1300 && memMb < 2600) bufMb = Math.min(bufMb, 64); /* 2 GB TVs: cap Media3's loading buffer at 64 MiB */
         int bufBytes = bufMb * 1024 * 1024;
         MainActivity.log("[video] player buffer " + bufMb + " MB (" + memMb + " MB of RAM, " + freeMb + " MB free)");
         DefaultLoadControl lc = new DefaultLoadControl.Builder()
@@ -391,6 +392,17 @@ public final class VideoPlane {
         player.setVolume(volTarget / 100f); if (at > 0 && !lv) player.setMediaItem(b.build(), at); else player.setMediaItem(b.build());
         wantPlay = false; player.setPlayWhenReady(false); player.prepare(); cues(java.util.Collections.emptyList()); }); }
     static void onPause() { run(() -> { if (player != null && player.isPlaying()) { player.pause(); } }); }
-    static void release() { run(() -> { if (player != null) { player.release(); player = null; }
-        ViewGroup root = MainActivity.layout(); if (root != null) { if (box != null) root.removeView(box); if (subs != null) root.removeView(subs); } box = null; view = null; subs = null; }); }
+    private static void releaseNow() {
+        if (player != null) { player.release(); player = null; }
+        ViewGroup root = MainActivity.layout(); if (root != null) { if (box != null) root.removeView(box); if (subs != null) root.removeView(subs); }
+        box = null; view = null; subs = null;
+    }
+    static void release() { run(VideoPlane::releaseNow); }
+    public static void releaseForHome() { run(() -> {
+        releaseNow(); lastUrl = null; freed = false; freedPos = 0; keptParams = null;
+        state = 0; pos = dur = buf = firstFrame = hasMedia = seeking = 0; vw = vh = fpsm = unsup = 0;
+        error = hdr = audioLines = textLines = ""; audioCur = -1;
+        audioGroups.clear(); textGroups.clear(); audioIdx.clear(); textIdx.clear();
+        MainActivity.keepScreen(false); restoreMode();
+    }); }
 }

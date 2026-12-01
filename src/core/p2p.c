@@ -42,6 +42,8 @@ static const char *PUBLIC_TRACKERS[] = {
 #define STALL_SLOW 1.0  /* s of buffering mid-film before it explains itself */
 #define W_USB_MAX 8192  /* MB: a USB drive holds the whole film up to this */
 #define SEG_MB 16       /* MB: segment files on drives that cannot free bytes inside a file (FAT32, exFAT) */
+#define DOWNLOAD_SOFT_BPS (25ull * 1000000)
+#define DOWNLOAD_HARD_BPS (50ull * 1000000)
 
 static const sbe_api *E; static int loadTried;
 enum { ENG_OFF, ENG_STARTING, ENG_ON, ENG_FAILED, ENG_STOPPING };
@@ -72,7 +74,7 @@ static int relocating; static volatile int relocReady; static Prof relocTo; stat
 /* the one torrent being resolved / played */
 static struct { int on; char ih[41], magnet[4096]; int want; uint32_t idx; uint64_t size; double t0; P2pCb cb; void *ud; char status[256]; int stage; } R;
 /* the active one, for stats, pacing and the reason line */
-static struct { char ih[41]; uint64_t size, lastBytes; double lastT, rate, dur, bps; int calm, gentle, playedOnce; double startT0, stallT0, lastWatch, lastReason, reasonLogT, lastReport; int reasonKind; char reason[200]; double usbSaidAt; uint64_t refetchSeen; } A; /* usbSaidAt: when the storage hint was last said (once in 10 min at most); refetchSeen: the engine's refetched pieces at the last look */
+static struct { char ih[41]; uint64_t size, lastBytes, downLimit; double lastT, rate, dur, bps, calmSince; int playedOnce; double startT0, stallT0, lastWatch, lastReason, reasonLogT, lastReport; int reasonKind; char reason[200]; double usbSaidAt; uint64_t refetchSeen; } A; /* usbSaidAt: when the storage hint was last said (once in 10 min at most); refetchSeen: the engine's refetched pieces at the last look */
 
 static double now_s(void) { return SDL_GetTicks() / 1000.0; }
 static double idle_limit(void) { const char *e = getenv("SB_P2PIDLE"); return e ? atof(e) : 15; } /* SB_P2PIDLE=5: development, stop cycles */
@@ -225,11 +227,11 @@ void p2p_connections_changed(void) { if (E && ENG() == ENG_ON) apply_connections
 /* libtorrent for the device's memory: fewer connections and peers, small socket and send buffers, a short disk queue */
 static void apply_memory_settings(void) {
     static const struct { const char *n; int v[3]; } S[] = {
-    { "connections_limit",            {   50,   200,   250 } },
+    { "connections_limit",            {   50,    85,    85 } },
     { "connection_speed",             {   15,    60,    60 } },
     { "max_peerlist_size",            {  400,  2500,  3000 } },
     { "max_paused_peerlist_size",     {   50,   500,   500 } },
-    { "num_want",                     {   50,   200,   250 } },
+    { "num_want",                     {   50,    85,    85 } },
     { "send_buffer_watermark",        { 196608, 524288, 524288 } },
     { "send_buffer_low_watermark",    { 32768, 10240 * 10, 10240 * 10 } },
     { "send_buffer_watermark_factor", {   50,    50,    50 } },
@@ -263,6 +265,7 @@ static void *engine_start(void *a) { plat_thread_background(5); (void)a; /* libt
   rm_tree(cacheDir); mkdir(cacheDir, 0755); { char c[1100]; snprintf(c, sizeof c, "%s/cache", store_data_dir()); mkdir(c, 0755); } mkdir(stateDir, 0755); /* the DHT table stays between runs */
   int r = E->start(stateDir, cacheDir, (uint64_t)PF.window * MB, upload_bps(), mem_cache_bytes(), (uint64_t)PF.seg * MB);
   if (r) { snprintf(engErr, sizeof engErr, "%s", E->error(NULL)); ENG_SET(ENG_FAILED); return NULL; }
+  E->limits(DOWNLOAD_HARD_BPS, upload_bps());
   apply_memory_settings();
   fprintf(stderr, "[p2p] engine on: window %ld MB in %s, piece cache %llu MB, upload %llu KB/s, tier %d\n", PF.window, loc_name(PF.loc),
     (unsigned long long)(mem_cache_bytes() / MB), (unsigned long long)(upload_bps() / 1024), PF.tier);
@@ -422,13 +425,19 @@ static void watch_room(double t) {
     PF.window = w; E->window((uint64_t)w * MB); }
 }
 
-/* full speed at the start, after a seek and while the player waits; after 15 s of smooth play, at most
-   twice the file's average bitrate (at least 1 MB/s) so the rest of the home line stays free */
+/* Give startup and buffering a burst up to 50 MB/s; after 15 s of smooth playback,
+   keep sustained download at 25 MB/s. */
 void p2p_pace(int playing, int buffering, double dur) {
   if (!E || ENG() != ENG_ON || !A.ih[0]) return;
   if (dur > 60 && A.size > 0 && dur != A.dur) { A.dur = dur; window_follow((double)A.size / dur); }
-  if (playing && !buffering) { A.calm++; A.playedOnce = 1; A.stallT0 = 0; } else A.calm = 0;
-  if (A.gentle) { A.gentle = 0; E->limits(0, upload_bps()); }
+  double t = now_s();
+  if (playing && !buffering) {
+    if (A.calmSince <= 0) A.calmSince = t;
+    A.playedOnce = 1; A.stallT0 = 0;
+  } else A.calmSince = 0;
+  uint64_t limit = !A.playedOnce || buffering || (playing && t - A.calmSince < 15.0)
+    ? DOWNLOAD_HARD_BPS : DOWNLOAD_SOFT_BPS;
+  if (limit != A.downLimit) { A.downLimit = limit; E->limits(limit, upload_bps()); }
 }
 
 
@@ -515,7 +524,8 @@ void p2p_pump(void) {
     char url[600]; int r = E->stream(R.ih, R.idx, url, sizeof url);
     if (r < 0) { fprintf(stderr, "[p2p] stream failed: %s\n", E->error(R.ih)); fail(T("Couldn’t start the torrent engine")); return; }
     if (r == 0) return;
-    snprintf(A.ih, sizeof A.ih, "%s", R.ih); A.size = R.size; A.calm = 0; A.gentle = 0; E->limits(0, upload_bps());
+    snprintf(A.ih, sizeof A.ih, "%s", R.ih); A.size = R.size;
+    A.downLimit = DOWNLOAD_HARD_BPS; E->limits(A.downLimit, upload_bps());
     P2pCb cb = R.cb; void *ud = R.ud; uint64_t size = R.size; R.on = 0; R.status[0] = 0;
     fprintf(stderr, "[p2p] stream ready after %.1f s: %s\n", t - R.t0, url);
     if (cb) cb(ud, url, NULL, size);

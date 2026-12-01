@@ -22,6 +22,7 @@ void video_live_rejoin(void) { if (R()) { av_rejoin(); return; } if (st == VID_P
 void video_load(const char *u) { if (R()) { av_load(u); return; } snprintf(url, sizeof url, "%s", u); st = VID_LOADING; t0 = SDL_GetTicks() / 1000.0 + 1.2; pos = 0; live = 0; fails = strstr(u, "fail") != NULL; fprintf(stderr, "[video] load %s\n", u); }
 void video_load_timed(const char *base, double durSec) { char u[4200]; snprintf(u, sizeof u, "%s?t=0", base); video_load(u); if (durSec > 0) dur = durSec; }
 void video_unload(void) { if (R()) { av_unload(); return; } st = VID_IDLE; live = 0; url[0] = 0; }
+void video_release_memory(void) { }
 void video_play(void) { if (R()) { av_play(); return; } if (st == VID_PAUSED) { st = VID_PLAYING; t0 = SDL_GetTicks() / 1000.0 - pos; } }
 int video_has_media(void) { if (R()) return av_has_media(); return live; }
 void video_set_volume(int pct, int easeMs) { if (R()) { av_volume(pct, easeMs); return; } (void)pct; (void)easeMs; }
