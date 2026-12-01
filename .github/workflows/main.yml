@@ -40,7 +40,8 @@ jobs:
           curl -fL -o /tmp/sdl2.tar.gz "$GH/libsdl-org/SDL/releases/download/release-2.30.9/SDL2-2.30.9.tar.gz"
           tar -xzf /tmp/sdl2.tar.gz -C "$PRIV/mac"
           curl -fL -o "$PRIV/src/mbedtls-3.6.2.tar.bz2" "$GH/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2"
-          curl -fL -o "$PRIV/src/curl-8.11.1.tar.xz" "https://curl.se"
+          curl -fL -o "$PRIV/src/curl-8.11.1.tar.xz" "$GH/curl/curl/releases/download/curl-8_11_1/curl-8.11.1.tar.xz"
+
 
       - name: Build Native Dependencies & Torrent Engine
         run: |
