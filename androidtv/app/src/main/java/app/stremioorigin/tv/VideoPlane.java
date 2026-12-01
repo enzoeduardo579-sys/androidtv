@@ -108,20 +108,22 @@ public final class VideoPlane {
         /* as much as the box can spare: a remux at 40-60 Mbit/s needs tens of MB to ride out a slow second (12 MB was two
            seconds of it). The size for the box's memory, then no more than what is free now, less the system's own low
            mark and room for the video decoder */
-        int tierMb = memMb > 0 && memMb < 1300 ? 64 : memMb < 2600 ? 128 : memMb < 4600 ? 256 : 384;
-        int reserveMb = 240;   /* (the player is made once, before the film is known: room for a 4K decoder always) */
-        int bufMb = freeMb < 0 ? (memMb > 0 && memMb < 1300 ? 12 : memMb < 2600 ? 32 : 64) : (int) Math.max(12, Math.min(tierMb, freeMb - reserveMb));
+                int tierMb = memMb > 0 && memMb < 1300 ? 64 : memMb < 2600 ? 256 : memMb < 4600 ? 384 : 512;
+        int reserveMb = 120;
+        int bufMb = freeMb < 0 ? (memMb > 0 && memMb < 1300 ? 32 : memMb < 2600 ? 128 : 256) : (int) Math.max(96, Math.min(tierMb, freeMb - reserveMb));
         int bufBytes = bufMb * 1024 * 1024;
         MainActivity.log("[video] player buffer " + bufMb + " MB (" + memMb + " MB of RAM, " + freeMb + " MB free)");
         DefaultLoadControl lc = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(bufMb <= 12 ? 8000 : 15000, bufMb <= 12 ? 20000 : 50000, 1500, 3000).setTargetBufferBytes(bufBytes).setPrioritizeTimeOverSizeThresholds(false).build();
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
-            .setUserAgent("StremioOrigin/1.1 (Android TV)").setConnectTimeoutMs(20000).setReadTimeoutMs(30000);
+            .setBufferDurationsMs(30000, 180000, 800, 1500).setTargetBufferBytes(bufBytes).setPrioritizeTimeOverSizeThresholds(false).build();
+
+                DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+            .setUserAgent("StremioOrigin/1.1 (Android TV)").setConnectTimeoutMs(8000).setReadTimeoutMs(12000);
         DefaultExtractorsFactory ex = new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true);
         DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(new DefaultDataSource.Factory(a, http), new MkvSeekHead.Factory(ex)); /* (Matroska: an index listed in a second SeekHead found too) */
         player = new ExoPlayer.Builder(a, rf).setTrackSelector(selector).setLoadControl(lc).setMediaSourceFactory(msf)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS).build();
-        /* what the logs need to tell a stutter's cause: the decoder (a box's own, or software), frames dropped (the decoder or
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF).build();
+
+       /* what the logs need to tell a stutter's cause: the decoder (a box's own, or software), frames dropped (the decoder or
            the box too slow), and each wait for data once the picture runs (the source too slow) */
         player.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(EventTime t, String name, long initializedMs, long initMs) { MainActivity.log("[video] decoder " + name + " (ready in " + initMs + " ms)"); }
